@@ -1,0 +1,1422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IMARC PDF Merger</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.mjs" type="module"></script>
+<script type="module">
+  // Expose pdfjsLib globally with a CDN-hosted worker. Worker is mandatory
+  // for PDF.js — runs the heavy parsing off the main thread so the UI
+  // stays responsive while big PDFs render.
+  import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.mjs';
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs';
+  window.pdfjsLib = pdfjsLib;
+  // Signal readiness to non-module script
+  window.dispatchEvent(new Event('pdfjs-ready'));
+</script>
+<style>
+  :root {
+    --ink1: #1a1a1a;
+    --ink2: #3a3a3a;
+    --ink3: #6e6660;
+    --paper: #f7f3ec;
+    --paper-2: #efe9dd;
+    --line: #d8d0c0;
+    --accent-1: #c8390a;
+    --accent-2: #2855a0;
+    --accent-3: #1a7a4a;
+    --accent-4: #d4a820;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    background: var(--paper);
+    color: var(--ink1);
+    line-height: 1.55;
+    padding: 28px 16px 60px;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, var(--paper-2) 0%, var(--paper) 100%);
+    border-radius: 10px;
+    padding: 22px 26px;
+    margin-bottom: 18px;
+    border: 1px solid var(--line);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+  .brand-mark {
+    width: 38px; height: 38px;
+    background: var(--ink1);
+    color: var(--accent-4);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 18px;
+    border-radius: 6px;
+    letter-spacing: -1px;
+  }
+  .brand-text {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: -0.6px;
+  }
+  .brand-text .ascent { color: var(--accent-1); }
+  .tagline {
+    color: var(--ink3);
+    font-size: 12px;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+  }
+
+  /* Section */
+  .section {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin-bottom: 14px;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .section-num {
+    background: var(--ink1);
+    color: var(--accent-4);
+    font-weight: 900;
+    font-size: 12px;
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .section-head h2 {
+    font-size: 15px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    font-weight: 800;
+  }
+  .section-head .sub {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--ink3);
+    letter-spacing: 0.5px;
+  }
+
+  /* Drop zone */
+  .drop-zone {
+    border: 2px dashed var(--line);
+    border-radius: 8px;
+    padding: 32px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    background: var(--paper);
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    border-color: var(--accent-1);
+    background: #fff;
+    transform: scale(1.005);
+  }
+  .drop-zone.dragover { background: #fff7f0; }
+  .drop-zone .icon { font-size: 38px; margin-bottom: 6px; }
+  .drop-zone .title {
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: var(--ink1);
+    letter-spacing: 0.3px;
+  }
+  .drop-zone .sub {
+    font-size: 12px;
+    color: var(--ink3);
+  }
+  #fileInput { display: none; }
+
+  /* File list */
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .file-row {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: box-shadow 0.15s, border-color 0.15s;
+    cursor: grab;
+  }
+  .file-row:hover {
+    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    border-color: var(--accent-2);
+  }
+  .file-row.dragging {
+    opacity: 0.4;
+    cursor: grabbing;
+  }
+  .file-row.drop-target {
+    border-color: var(--accent-1);
+    border-style: dashed;
+  }
+  .file-handle {
+    color: var(--ink3);
+    font-size: 18px;
+    cursor: grab;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .file-num {
+    background: var(--paper-2);
+    color: var(--ink2);
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .file-info {
+    flex: 1;
+    min-width: 0;
+  }
+  .file-name {
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--ink1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-bottom: 2px;
+  }
+  .file-meta {
+    font-size: 11px;
+    color: var(--ink3);
+    letter-spacing: 0.3px;
+  }
+  .file-pages-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .file-pages-input label {
+    font-size: 11px;
+    color: var(--ink3);
+    letter-spacing: 0.3px;
+  }
+  .file-pages-input input {
+    width: 110px;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 12px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  .file-pages-input input:focus {
+    outline: 2px solid var(--accent-2);
+    outline-offset: -1px;
+    border-color: var(--accent-2);
+  }
+  .file-pages-input input.invalid {
+    border-color: var(--accent-1);
+    background: #fff0eb;
+  }
+  .file-pages-help {
+    font-size: 10px;
+    color: var(--ink3);
+    margin-top: 2px;
+    font-style: italic;
+  }
+  .file-remove {
+    background: transparent;
+    color: var(--ink3);
+    border: 1px solid var(--line);
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+  .file-remove:hover {
+    background: #fee2e2;
+    color: #c0392b;
+    border-color: #c0392b;
+  }
+
+  /* Status / empty */
+  .empty-state {
+    text-align: center;
+    padding: 24px;
+    color: var(--ink3);
+    font-size: 13px;
+    font-style: italic;
+  }
+  .file-status {
+    font-size: 11px;
+    margin-top: 4px;
+    letter-spacing: 0.3px;
+  }
+  .file-status.err { color: #c0392b; font-weight: 600; }
+  .file-status.warn { color: #d97706; }
+
+  /* Bottom bar / merge */
+  .merge-bar {
+    background: var(--ink1);
+    color: var(--paper);
+    border-radius: 10px;
+    padding: 16px 22px;
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .merge-stats {
+    display: flex;
+    gap: 22px;
+    flex: 1;
+    min-width: 200px;
+  }
+  .merge-stat .num {
+    font-size: 22px;
+    font-weight: 900;
+    color: var(--accent-4);
+    letter-spacing: -0.5px;
+    line-height: 1;
+  }
+  .merge-stat .lbl {
+    font-size: 9.5px;
+    color: #aaa;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+  .filename-input {
+    flex: 1;
+    min-width: 180px;
+    padding: 8px 12px;
+    border: 1px solid #444;
+    background: #2c2c2c;
+    color: var(--paper);
+    border-radius: 5px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .filename-input:focus {
+    outline: 2px solid var(--accent-4);
+    outline-offset: -1px;
+  }
+  .merge-btn {
+    background: var(--accent-1);
+    color: #fff;
+    border: none;
+    padding: 11px 22px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    font-family: inherit;
+    transition: filter 0.15s, transform 0.1s;
+  }
+  .merge-btn:hover { filter: brightness(1.1); }
+  .merge-btn:active { transform: scale(0.98); }
+  .merge-btn:disabled {
+    background: #555;
+    cursor: not-allowed;
+    filter: none;
+  }
+  .merge-btn.success {
+    background: var(--accent-3);
+  }
+
+  /* Result alert */
+  .alert {
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1.55;
+    margin-top: 12px;
+  }
+  .alert.ok {
+    background: #d1fae5;
+    border-left: 3px solid var(--accent-3);
+    color: #065f46;
+  }
+  .alert.err {
+    background: #fee2e2;
+    border-left: 3px solid #c0392b;
+    color: #991b1b;
+  }
+  .alert.info {
+    background: #fef3c7;
+    border-left: 3px solid var(--accent-4);
+    color: #6e4c1f;
+  }
+
+  /* Footer */
+  .footer {
+    text-align: center;
+    color: var(--ink3);
+    font-size: 11px;
+    margin-top: 24px;
+    letter-spacing: 0.4px;
+  }
+  .footer .privacy {
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    padding: 8px 14px;
+    border-radius: 20px;
+    display: inline-block;
+    margin-top: 4px;
+  }
+
+  /* Spinner */
+  .spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    margin-right: 6px;
+    vertical-align: -2px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Visual picker button on each file card */
+  .visual-pick-btn {
+    background: var(--paper-2);
+    color: var(--ink2);
+    border: 1px solid var(--line);
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+    letter-spacing: 0.3px;
+    transition: all 0.15s;
+  }
+  .visual-pick-btn:hover {
+    background: var(--accent-1);
+    color: #fff;
+    border-color: var(--accent-1);
+  }
+  .visual-pick-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* Thumbnail modal */
+  .thumb-modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.65);
+    z-index: 3000;
+    align-items: stretch;
+    justify-content: stretch;
+    padding: 20px;
+  }
+  .thumb-modal-overlay.show { display: flex; }
+  .thumb-modal-box {
+    background: var(--paper);
+    border-radius: 10px;
+    width: 100%;
+    max-width: 1100px;
+    margin: auto;
+    max-height: calc(100vh - 40px);
+    display: flex;
+    flex-direction: column;
+    border-top: 4px solid var(--accent-1);
+    overflow: hidden;
+  }
+  .thumb-header {
+    background: #fff;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .thumb-header h3 {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    flex: 1;
+    min-width: 200px;
+    color: var(--ink1);
+  }
+  .thumb-header .filename {
+    color: var(--accent-1);
+    font-weight: 700;
+  }
+  .thumb-header .selected-badge {
+    background: var(--ink1);
+    color: var(--accent-4);
+    padding: 4px 12px;
+    border-radius: 14px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .thumb-toolbar {
+    background: var(--paper-2);
+    padding: 10px 22px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .thumb-toolbar button {
+    background: #fff;
+    color: var(--ink2);
+    border: 1px solid var(--line);
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+    letter-spacing: 0.3px;
+    transition: all 0.15s;
+  }
+  .thumb-toolbar button:hover {
+    background: var(--accent-1);
+    color: #fff;
+    border-color: var(--accent-1);
+  }
+  .thumb-toolbar .size-toggle {
+    margin-left: auto;
+    display: inline-flex;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .thumb-toolbar .size-toggle button {
+    border: none;
+    border-radius: 0;
+    border-right: 1px solid var(--line);
+    padding: 6px 11px;
+  }
+  .thumb-toolbar .size-toggle button:last-child { border-right: none; }
+  .thumb-toolbar .size-toggle button.active {
+    background: var(--ink1);
+    color: var(--accent-4);
+  }
+  .thumb-toolbar .size-toggle button.active:hover {
+    background: var(--ink1);
+    color: var(--accent-4);
+  }
+  .thumb-toolbar .reorder-hint {
+    font-size: 11px;
+    color: var(--ink3);
+    font-style: italic;
+    letter-spacing: 0.2px;
+  }
+  .thumb-grid-wrap {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 22px;
+    background: var(--paper);
+  }
+  .thumb-grid {
+    display: grid;
+    gap: 10px;
+  }
+  .thumb-grid.size-small  { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+  .thumb-grid.size-medium { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .thumb-grid.size-large  { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+
+  .thumb-card {
+    position: relative;
+    background: #fff;
+    border: 2px solid var(--line);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+    overflow: hidden;
+    user-select: none;
+  }
+  .thumb-card:hover {
+    border-color: var(--accent-2);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+  }
+  .thumb-card.selected {
+    border-color: var(--accent-1);
+    background: #fff7f0;
+    box-shadow: 0 0 0 2px rgba(200,57,10,0.18);
+  }
+  .thumb-card.selected:hover {
+    border-color: var(--accent-1);
+  }
+  .thumb-card canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #fafafa;
+  }
+  .thumb-card .placeholder {
+    aspect-ratio: 0.707; /* A4 portrait */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink3);
+    font-size: 11px;
+    background: linear-gradient(135deg, #f0ebe0 25%, transparent 25%, transparent 50%, #f0ebe0 50%, #f0ebe0 75%, transparent 75%);
+    background-size: 14px 14px;
+  }
+  .thumb-card .page-label {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    background: linear-gradient(transparent, rgba(0,0,0,0.85));
+    color: #fff;
+    padding: 14px 8px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    letter-spacing: 0.5px;
+  }
+  .thumb-card .order-badge {
+    position: absolute;
+    top: 6px; right: 6px;
+    background: var(--accent-1);
+    color: #fff;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 13px;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+  }
+  .thumb-progress {
+    text-align: center;
+    padding: 30px;
+    color: var(--ink3);
+    font-size: 13px;
+  }
+  .thumb-progress .bar {
+    width: 240px;
+    height: 6px;
+    background: var(--paper-2);
+    border-radius: 3px;
+    margin: 10px auto 0;
+    overflow: hidden;
+  }
+  .thumb-progress .bar-fill {
+    height: 100%;
+    background: var(--accent-1);
+    width: 0;
+    transition: width 0.2s;
+  }
+  .thumb-error {
+    background: #fee2e2;
+    color: #991b1b;
+    border-left: 3px solid #c0392b;
+    padding: 12px 16px;
+    border-radius: 5px;
+    margin: 14px 22px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .thumb-footer {
+    background: #fff;
+    padding: 14px 22px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .thumb-footer .preview-pages {
+    flex: 1;
+    min-width: 200px;
+    color: var(--ink3);
+    font-size: 12px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    background: var(--paper-2);
+    padding: 6px 10px;
+    border-radius: 4px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .thumb-footer .preview-pages b { color: var(--ink1); }
+  .thumb-footer button {
+    padding: 9px 18px;
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    font-family: inherit;
+  }
+  .thumb-footer .btn-cancel {
+    background: transparent;
+    color: var(--ink3);
+    border: 1px solid var(--line);
+  }
+  .thumb-footer .btn-cancel:hover { background: var(--paper-2); }
+  .thumb-footer .btn-apply {
+    background: var(--accent-1);
+    color: #fff;
+  }
+  .thumb-footer .btn-apply:hover { filter: brightness(1.1); }
+  .thumb-footer .btn-apply:disabled {
+    background: #ccc;
+    cursor: not-allowed;
+  }
+
+  @media (max-width: 600px) {
+    body { padding: 16px 10px 40px; }
+    .brand-text { font-size: 20px; }
+    .file-row { flex-wrap: wrap; }
+    .file-pages-input { width: 100%; margin-top: 6px; }
+    .file-pages-input input { width: 100%; flex: 1; }
+    .merge-stats { width: 100%; }
+    .filename-input { width: 100%; }
+    .merge-btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="brand">
+      <div class="brand-mark">PDF</div>
+      <div>
+        <div class="brand-text">IMARC <span class="ascent">PDF Merger</span></div>
+        <div class="tagline">Combine multiple PDFs · pick page ranges · drag to reorder</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 1: ADD FILES -->
+  <div class="section">
+    <div class="section-head">
+      <div class="section-num">1</div>
+      <h2>Add PDF files</h2>
+      <div class="sub">Drag &amp; drop or click to browse</div>
+    </div>
+    <div class="drop-zone" id="dropZone">
+      <div class="icon">📄</div>
+      <div class="title">Drop PDFs here, or click to browse</div>
+      <div class="sub">Add as many as you need · We'll merge them in the order shown below</div>
+    </div>
+    <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple>
+  </div>
+
+  <!-- STEP 2: ORDER & PAGE RANGES -->
+  <div class="section">
+    <div class="section-head">
+      <div class="section-num">2</div>
+      <h2>Arrange &amp; pick pages</h2>
+      <div class="sub" id="orderSub">Drag rows to reorder · Specify page ranges per file</div>
+    </div>
+    <div class="file-list" id="fileList">
+      <div class="empty-state" id="emptyState">No files added yet.</div>
+    </div>
+  </div>
+
+  <!-- STEP 3: MERGE -->
+  <div class="merge-bar">
+    <div class="merge-stats">
+      <div class="merge-stat">
+        <div class="num" id="statFiles">0</div>
+        <div class="lbl">Files</div>
+      </div>
+      <div class="merge-stat">
+        <div class="num" id="statPages">0</div>
+        <div class="lbl">Output Pages</div>
+      </div>
+    </div>
+    <input class="filename-input" id="outputName" type="text" value="merged.pdf" placeholder="merged.pdf">
+    <button class="merge-btn" id="mergeBtn" disabled>Merge &amp; download</button>
+  </div>
+
+  <div id="resultBox"></div>
+
+  <div class="footer">
+    <div class="privacy">🔒 100% private · Files never leave your browser</div>
+    <div style="margin-top:6px;">Part of IMARC Bucket · Designed by Deepak Sharma · Built with AI</div>
+  </div>
+
+</div>
+
+<!-- ═════════ THUMBNAIL PICKER MODAL ═════════ -->
+<div class="thumb-modal-overlay" id="thumbModal">
+  <div class="thumb-modal-box">
+    <div class="thumb-header">
+      <h3>🖼 Pick pages from <span class="filename" id="thumbFilename">—</span></h3>
+      <span class="selected-badge" id="thumbSelectedBadge">0 selected</span>
+    </div>
+    <div class="thumb-toolbar">
+      <button id="thumbSelectAll">Select all</button>
+      <button id="thumbSelectNone">Clear</button>
+      <button id="thumbInvert">Invert</button>
+      <span class="reorder-hint">Click a thumbnail to add · click again to remove · numbers = output order</span>
+      <div class="size-toggle">
+        <button data-size="small">Small</button>
+        <button data-size="medium" class="active">Medium</button>
+        <button data-size="large">Large</button>
+      </div>
+    </div>
+    <div class="thumb-grid-wrap" id="thumbGridWrap">
+      <div class="thumb-progress" id="thumbProgress" hidden>
+        <div>Rendering thumbnails… <span id="thumbProgressText">0/0</span></div>
+        <div class="bar"><div class="bar-fill" id="thumbProgressBar"></div></div>
+      </div>
+      <div class="thumb-error" id="thumbError" hidden></div>
+      <div class="thumb-grid size-medium" id="thumbGrid"></div>
+    </div>
+    <div class="thumb-footer">
+      <div class="preview-pages" id="thumbPreviewPages">No pages selected</div>
+      <button class="btn-cancel" id="thumbCancel">Cancel</button>
+      <button class="btn-apply" id="thumbApply" disabled>Apply selection</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const { PDFDocument } = PDFLib;
+
+// Each entry: { id, file, name, size, pageCount, range, valid, error }
+const state = {
+  files: [],
+  draggedId: null
+};
+
+// ── DOM HELPERS ────────────────────────────────────────────────────────────
+function $(id) { return document.getElementById(id); }
+function fmtBytes(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
+  return (b/(1024*1024)).toFixed(2) + ' MB';
+}
+
+// ── FILE INPUT ─────────────────────────────────────────────────────────────
+$('dropZone').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', e => {
+  if (e.target.files.length) addFiles(Array.from(e.target.files));
+  e.target.value = ''; // allow re-selecting the same file
+});
+
+['dragover','dragenter'].forEach(ev =>
+  $('dropZone').addEventListener(ev, e => {
+    e.preventDefault();
+    $('dropZone').classList.add('dragover');
+  })
+);
+['dragleave','drop'].forEach(ev =>
+  $('dropZone').addEventListener(ev, e => {
+    e.preventDefault();
+    $('dropZone').classList.remove('dragover');
+  })
+);
+$('dropZone').addEventListener('drop', e => {
+  const files = Array.from(e.dataTransfer.files).filter(f =>
+    f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+  );
+  if (files.length) addFiles(files);
+  else showAlert('No PDF files in that drop. Try again with .pdf files.', 'err');
+});
+
+// ── ADD FILES ──────────────────────────────────────────────────────────────
+async function addFiles(files) {
+  for (const f of files) {
+    const id = 'f' + Date.now() + Math.random().toString(36).slice(2,7);
+    const entry = {
+      id,
+      file: f,
+      name: f.name,
+      size: f.size,
+      pageCount: null,
+      range: '',          // empty = all pages
+      valid: true,
+      error: null,
+      loading: true
+    };
+    state.files.push(entry);
+    render();
+
+    // Read & count pages
+    try {
+      const buf = await f.arrayBuffer();
+      const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+      entry.pageCount = doc.getPageCount();
+      entry.loading = false;
+      // Cache the parsed bytes for merge step (saves re-parse)
+      entry._buffer = buf;
+    } catch (err) {
+      entry.error = err.message.includes('encrypted')
+        ? 'Password-protected PDF — please unlock first'
+        : 'Could not read this PDF: ' + err.message;
+      entry.valid = false;
+      entry.loading = false;
+    }
+    render();
+  }
+}
+
+// ── REMOVE FILE ────────────────────────────────────────────────────────────
+function removeFile(id) {
+  state.files = state.files.filter(f => f.id !== id);
+  render();
+}
+
+// ── PARSE PAGE RANGE ──────────────────────────────────────────────────────
+// Accepts "1-5", "2,4,7", "1-3,5,8-10", "1-end", or "" (all).
+// Returns { pages: [int...], valid: bool, error: string|null } where pages is
+// 1-indexed page numbers in the order specified.
+function parseRange(rangeStr, totalPages) {
+  if (!rangeStr || !rangeStr.trim()) {
+    // All pages, in order
+    return { pages: Array.from({ length: totalPages }, (_, i) => i + 1), valid: true, error: null };
+  }
+  const pages = [];
+  const parts = rangeStr.split(',').map(s => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    if (part.includes('-')) {
+      const [a, b] = part.split('-').map(s => s.trim().toLowerCase());
+      const start = parseInt(a, 10);
+      const end = (b === 'end' || b === '') ? totalPages : parseInt(b, 10);
+      if (isNaN(start) || isNaN(end))
+        return { pages: [], valid: false, error: `"${part}" is not a valid range` };
+      if (start < 1 || end < 1 || start > totalPages || end > totalPages)
+        return { pages: [], valid: false, error: `Pages must be between 1 and ${totalPages}` };
+      if (start > end)
+        return { pages: [], valid: false, error: `"${part}" — start must be ≤ end` };
+      for (let i = start; i <= end; i++) pages.push(i);
+    } else {
+      const p = parseInt(part, 10);
+      if (isNaN(p))
+        return { pages: [], valid: false, error: `"${part}" is not a number` };
+      if (p < 1 || p > totalPages)
+        return { pages: [], valid: false, error: `Page ${p} out of range (1–${totalPages})` };
+      pages.push(p);
+    }
+  }
+  return { pages, valid: true, error: null };
+}
+
+// ── DRAG-TO-REORDER ────────────────────────────────────────────────────────
+function setupRowDrag(row, id) {
+  row.draggable = true;
+  row.addEventListener('dragstart', e => {
+    state.draggedId = id;
+    row.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  });
+  row.addEventListener('dragend', () => {
+    state.draggedId = null;
+    document.querySelectorAll('.file-row').forEach(r => r.classList.remove('dragging','drop-target'));
+  });
+  row.addEventListener('dragover', e => {
+    e.preventDefault();
+    if (state.draggedId && state.draggedId !== id) {
+      row.classList.add('drop-target');
+    }
+  });
+  row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
+  row.addEventListener('drop', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    row.classList.remove('drop-target');
+    const fromId = state.draggedId;
+    if (!fromId || fromId === id) return;
+    const fromIdx = state.files.findIndex(f => f.id === fromId);
+    const toIdx = state.files.findIndex(f => f.id === id);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = state.files.splice(fromIdx, 1);
+    state.files.splice(toIdx, 0, moved);
+    render();
+  });
+}
+
+// ── RENDER ─────────────────────────────────────────────────────────────────
+function render() {
+  const list = $('fileList');
+  if (state.files.length === 0) {
+    list.innerHTML = '<div class="empty-state" id="emptyState">No files added yet. Drop or browse some PDFs above.</div>';
+    updateStats();
+    return;
+  }
+
+  list.innerHTML = '';
+  state.files.forEach((f, idx) => {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.dataset.id = f.id;
+
+    // Validate range
+    let rangeStatus = { valid: true, pages: [], error: null };
+    if (!f.loading && f.pageCount && f.valid) {
+      rangeStatus = parseRange(f.range, f.pageCount);
+    }
+    f._rangeStatus = rangeStatus;
+
+    let metaText = '';
+    let statusHtml = '';
+    if (f.loading) {
+      metaText = fmtBytes(f.size) + ' · loading…';
+    } else if (!f.valid) {
+      metaText = fmtBytes(f.size);
+      statusHtml = `<div class="file-status err">⚠ ${escapeHtml(f.error)}</div>`;
+    } else {
+      const sel = f.range.trim() ? rangeStatus.pages.length : f.pageCount;
+      metaText = `${f.pageCount} page${f.pageCount === 1 ? '' : 's'} · ${fmtBytes(f.size)}`;
+      if (f.range.trim() && rangeStatus.valid) {
+        metaText += ` · selecting ${sel}`;
+      }
+      if (!rangeStatus.valid) {
+        statusHtml = `<div class="file-status err">⚠ ${escapeHtml(rangeStatus.error)}</div>`;
+      }
+    }
+
+    row.innerHTML = `
+      <span class="file-handle" title="Drag to reorder">⋮⋮</span>
+      <span class="file-num">${idx + 1}</span>
+      <div class="file-info">
+        <div class="file-name">${escapeHtml(f.name)}</div>
+        <div class="file-meta">${metaText}</div>
+        ${statusHtml}
+      </div>
+      ${f.valid && !f.loading ? `
+        <div class="file-pages-input">
+          <label>Pages:</label>
+          <div>
+            <input type="text"
+                   data-id="${f.id}"
+                   value="${escapeHtml(f.range)}"
+                   placeholder="all"
+                   class="${rangeStatus.valid ? '' : 'invalid'}">
+            <div class="file-pages-help">e.g. 1,3,34 or 1-5,8</div>
+          </div>
+          <button class="visual-pick-btn" data-pick-id="${f.id}" title="Pick pages visually with thumbnails">🖼 Pick visually</button>
+        </div>` : ''}
+      <button class="file-remove" data-id="${f.id}" title="Remove">×</button>
+    `;
+
+    setupRowDrag(row, f.id);
+    list.appendChild(row);
+  });
+
+  // Wire input + remove handlers
+  list.querySelectorAll('.file-pages-input input').forEach(el => {
+    el.addEventListener('input', e => {
+      const f = state.files.find(x => x.id === e.target.dataset.id);
+      if (f) {
+        f.range = e.target.value;
+        // Re-validate without full re-render (just update meta + button)
+        if (f.pageCount) f._rangeStatus = parseRange(f.range, f.pageCount);
+        // Toggle invalid class
+        e.target.classList.toggle('invalid', !f._rangeStatus.valid);
+        // Update meta text
+        const meta = el.closest('.file-row').querySelector('.file-meta');
+        if (f._rangeStatus.valid) {
+          const sel = f.range.trim() ? f._rangeStatus.pages.length : f.pageCount;
+          meta.textContent = `${f.pageCount} pages · ${fmtBytes(f.size)}` + (f.range.trim() ? ` · selecting ${sel}` : '');
+        }
+        updateStats();
+        // Update inline status
+        let statusEl = el.closest('.file-row').querySelector('.file-status');
+        if (!f._rangeStatus.valid) {
+          if (!statusEl) {
+            statusEl = document.createElement('div');
+            statusEl.className = 'file-status err';
+            el.closest('.file-info').appendChild(statusEl);
+          }
+          statusEl.textContent = '⚠ ' + f._rangeStatus.error;
+        } else if (statusEl) {
+          statusEl.remove();
+        }
+      }
+    });
+  });
+  list.querySelectorAll('.file-remove').forEach(btn => {
+    btn.addEventListener('click', () => removeFile(btn.dataset.id));
+  });
+  list.querySelectorAll('.visual-pick-btn').forEach(btn => {
+    btn.addEventListener('click', () => openThumbnailPicker(btn.dataset.pickId));
+  });
+
+  updateStats();
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])
+  );
+}
+
+// ── STATS / MERGE BUTTON ENABLE ────────────────────────────────────────────
+function updateStats() {
+  const validFiles = state.files.filter(f => f.valid && !f.loading && f.pageCount && f._rangeStatus && f._rangeStatus.valid);
+  const fileCount = validFiles.length;
+  const pageCount = validFiles.reduce((s, f) => s + f._rangeStatus.pages.length, 0);
+  $('statFiles').textContent = fileCount;
+  $('statPages').textContent = pageCount;
+
+  const anyInvalid = state.files.some(f => f._rangeStatus && !f._rangeStatus.valid);
+  const anyLoading = state.files.some(f => f.loading);
+  const btn = $('mergeBtn');
+  btn.disabled = fileCount < 1 || anyInvalid || anyLoading || pageCount < 1;
+  btn.classList.remove('success');
+  btn.textContent = 'Merge & download';
+}
+
+// ── MERGE ──────────────────────────────────────────────────────────────────
+$('mergeBtn').addEventListener('click', async () => {
+  const validFiles = state.files.filter(f => f.valid && f.pageCount && f._rangeStatus && f._rangeStatus.valid);
+  if (validFiles.length === 0) return;
+
+  const btn = $('mergeBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Merging…';
+  $('resultBox').innerHTML = '';
+
+  try {
+    const outDoc = await PDFDocument.create();
+    let totalCopied = 0;
+
+    for (const entry of validFiles) {
+      const buf = entry._buffer || await entry.file.arrayBuffer();
+      const srcDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
+      const pageIndices = entry._rangeStatus.pages.map(p => p - 1); // pdf-lib uses 0-indexed
+      const copied = await outDoc.copyPages(srcDoc, pageIndices);
+      copied.forEach(p => outDoc.addPage(p));
+      totalCopied += copied.length;
+    }
+
+    const bytes = await outDoc.save();
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+
+    // Trigger download
+    let outName = $('outputName').value.trim() || 'merged.pdf';
+    if (!outName.toLowerCase().endsWith('.pdf')) outName += '.pdf';
+    const a = document.createElement('a');
+    a.href = url; a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+
+    showAlert(`✓ Merged ${validFiles.length} file${validFiles.length>1?'s':''} (${totalCopied} pages, ${fmtBytes(bytes.byteLength)}) → downloaded as <b>${escapeHtml(outName)}</b>`, 'ok');
+    btn.innerHTML = '✓ Merged — download started';
+    btn.classList.add('success');
+    setTimeout(() => {
+      btn.classList.remove('success');
+      btn.textContent = 'Merge again';
+      btn.disabled = false;
+    }, 2500);
+  } catch (err) {
+    console.error(err);
+    showAlert('Merge failed: ' + err.message, 'err');
+    btn.disabled = false;
+    btn.textContent = 'Merge & download';
+  }
+});
+
+function showAlert(msg, kind) {
+  $('resultBox').innerHTML = `<div class="alert ${kind}">${msg}</div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THUMBNAIL PICKER (PDF.js)
+// ═══════════════════════════════════════════════════════════════════════════
+const picker = {
+  fileEntry: null,        // current file being picked from
+  selectedOrder: [],      // ordered list of 1-indexed page numbers
+  doc: null,              // current pdfjs document
+  rendered: false,        // whether thumbnails are rendered
+  cancelRequested: false  // cancel render mid-flight
+};
+
+let pdfjsReady = !!window.pdfjsLib;
+window.addEventListener('pdfjs-ready', () => { pdfjsReady = true; });
+
+async function openThumbnailPicker(fileId) {
+  const entry = state.files.find(x => x.id === fileId);
+  if (!entry || !entry.valid || !entry.pageCount) return;
+  picker.fileEntry = entry;
+  picker.cancelRequested = false;
+
+  // Pre-populate selection from existing range (so reopening preserves state)
+  const existing = parseRange(entry.range, entry.pageCount);
+  picker.selectedOrder = (existing.valid && entry.range.trim()) ? existing.pages.slice() : [];
+
+  $('thumbFilename').textContent = entry.name;
+  $('thumbModal').classList.add('show');
+  document.body.style.overflow = 'hidden';
+  $('thumbError').hidden = true;
+  $('thumbGrid').innerHTML = '';
+  $('thumbProgress').hidden = false;
+  $('thumbProgressText').textContent = `0/${entry.pageCount}`;
+  $('thumbProgressBar').style.width = '0%';
+  updateThumbSelectionUI();
+
+  // Wait briefly for PDF.js if it's still loading
+  if (!pdfjsReady) {
+    await new Promise(resolve => {
+      const t0 = Date.now();
+      const check = () => {
+        if (window.pdfjsLib) { pdfjsReady = true; resolve(); }
+        else if (Date.now() - t0 > 8000) resolve();
+        else setTimeout(check, 100);
+      };
+      check();
+    });
+  }
+  if (!window.pdfjsLib) {
+    $('thumbProgress').hidden = true;
+    $('thumbError').hidden = false;
+    $('thumbError').textContent = 'PDF.js library failed to load. Check your internet connection — thumbnails need it loaded from CDN. You can still type page numbers manually in the Pages field.';
+    return;
+  }
+
+  try {
+    const buf = entry._buffer || await entry.file.arrayBuffer();
+    // PDF.js consumes its buffer; clone so pdf-lib can still use the original.
+    const loadingTask = window.pdfjsLib.getDocument({ data: buf.slice(0) });
+    picker.doc = await loadingTask.promise;
+    await renderAllThumbnails(picker.doc, entry.pageCount);
+  } catch (err) {
+    $('thumbProgress').hidden = true;
+    $('thumbError').hidden = false;
+    const msg = String(err && err.message || err);
+    if (msg.includes('password') || msg.includes('Password')) {
+      $('thumbError').textContent = 'This PDF is password-protected. Visual picking isn\'t available, but you can still type page numbers in the Pages field after unlocking.';
+    } else {
+      $('thumbError').textContent = 'Could not render thumbnails: ' + msg + '. You can still type page numbers in the Pages field.';
+    }
+    console.error('Thumbnail render error:', err);
+  }
+}
+
+async function renderAllThumbnails(doc, pageCount) {
+  const grid = $('thumbGrid');
+  grid.innerHTML = '';
+  // Pre-create placeholder cards so the grid layout settles immediately
+  for (let p = 1; p <= pageCount; p++) {
+    const card = document.createElement('div');
+    card.className = 'thumb-card';
+    card.dataset.page = p;
+    card.innerHTML = `
+      <div class="placeholder">page ${p}</div>
+      <div class="page-label">Page ${p}</div>
+    `;
+    card.addEventListener('click', () => togglePageSelected(p));
+    grid.appendChild(card);
+  }
+  // Restore highlighting from existing selection
+  refreshThumbSelectionVisuals();
+
+  // Render thumbnails in batches to keep UI responsive
+  const BATCH = 4;
+  for (let p = 1; p <= pageCount; p++) {
+    if (picker.cancelRequested) break;
+    try {
+      const pdfPage = await doc.getPage(p);
+      const scale = 0.6; // small render size
+      const viewport = pdfPage.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+
+      const card = grid.querySelector(`.thumb-card[data-page="${p}"]`);
+      if (card) {
+        const placeholder = card.querySelector('.placeholder');
+        if (placeholder) placeholder.replaceWith(canvas);
+      }
+    } catch (renderErr) {
+      console.warn(`Page ${p} render failed:`, renderErr);
+      const card = grid.querySelector(`.thumb-card[data-page="${p}"]`);
+      if (card) {
+        const placeholder = card.querySelector('.placeholder');
+        if (placeholder) placeholder.textContent = `page ${p} (preview unavailable)`;
+      }
+    }
+    // Update progress
+    $('thumbProgressText').textContent = `${p}/${pageCount}`;
+    $('thumbProgressBar').style.width = (p / pageCount * 100) + '%';
+    // Yield to UI every batch
+    if (p % BATCH === 0) await new Promise(r => setTimeout(r, 0));
+  }
+  $('thumbProgress').hidden = true;
+  picker.rendered = true;
+}
+
+function togglePageSelected(pageNum) {
+  const idx = picker.selectedOrder.indexOf(pageNum);
+  if (idx >= 0) {
+    picker.selectedOrder.splice(idx, 1);
+  } else {
+    picker.selectedOrder.push(pageNum);
+  }
+  refreshThumbSelectionVisuals();
+  updateThumbSelectionUI();
+}
+
+function refreshThumbSelectionVisuals() {
+  const grid = $('thumbGrid');
+  grid.querySelectorAll('.thumb-card').forEach(card => {
+    const p = parseInt(card.dataset.page, 10);
+    const orderIdx = picker.selectedOrder.indexOf(p);
+    card.classList.toggle('selected', orderIdx >= 0);
+    // Remove existing badge
+    const oldBadge = card.querySelector('.order-badge');
+    if (oldBadge) oldBadge.remove();
+    // Add badge if selected
+    if (orderIdx >= 0) {
+      const badge = document.createElement('div');
+      badge.className = 'order-badge';
+      badge.textContent = orderIdx + 1;
+      card.appendChild(badge);
+    }
+  });
+}
+
+function updateThumbSelectionUI() {
+  const n = picker.selectedOrder.length;
+  $('thumbSelectedBadge').textContent = n + (n === 1 ? ' selected' : ' selected');
+  const preview = $('thumbPreviewPages');
+  if (n === 0) {
+    preview.textContent = 'No pages selected';
+  } else {
+    preview.innerHTML = '<b>Output order:</b> ' + picker.selectedOrder.join(', ');
+  }
+  $('thumbApply').disabled = n === 0;
+}
+
+// Toolbar actions
+$('thumbSelectAll').addEventListener('click', () => {
+  if (!picker.fileEntry) return;
+  picker.selectedOrder = Array.from({ length: picker.fileEntry.pageCount }, (_, i) => i + 1);
+  refreshThumbSelectionVisuals();
+  updateThumbSelectionUI();
+});
+$('thumbSelectNone').addEventListener('click', () => {
+  picker.selectedOrder = [];
+  refreshThumbSelectionVisuals();
+  updateThumbSelectionUI();
+});
+$('thumbInvert').addEventListener('click', () => {
+  if (!picker.fileEntry) return;
+  const inverted = [];
+  for (let p = 1; p <= picker.fileEntry.pageCount; p++) {
+    if (!picker.selectedOrder.includes(p)) inverted.push(p);
+  }
+  picker.selectedOrder = inverted;
+  refreshThumbSelectionVisuals();
+  updateThumbSelectionUI();
+});
+
+// Size toggle
+document.querySelectorAll('.size-toggle button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const size = btn.dataset.size;
+    document.querySelectorAll('.size-toggle button').forEach(b => b.classList.toggle('active', b.dataset.size === size));
+    const grid = $('thumbGrid');
+    grid.classList.remove('size-small','size-medium','size-large');
+    grid.classList.add('size-' + size);
+  });
+});
+
+// Apply selection — write back to the file's range field
+$('thumbApply').addEventListener('click', () => {
+  if (!picker.fileEntry) return;
+  const entry = picker.fileEntry;
+  // Convert ordered selection to a range string. Detect contiguous runs to
+  // make the string compact: e.g. [1,2,3,5,7,8] → "1-3,5,7-8"
+  // BUT only collapse if the order is ascending; if user picked 5,4,3,2,1
+  // we must preserve that order so the output PDF reflects it.
+  const sel = picker.selectedOrder;
+  const ascending = sel.every((p, i) => i === 0 || sel[i] > sel[i-1]);
+  let rangeStr;
+  if (ascending) {
+    // Collapse runs
+    const parts = [];
+    let runStart = sel[0], runEnd = sel[0];
+    for (let i = 1; i < sel.length; i++) {
+      if (sel[i] === runEnd + 1) runEnd = sel[i];
+      else { parts.push(runStart === runEnd ? String(runStart) : `${runStart}-${runEnd}`); runStart = runEnd = sel[i]; }
+    }
+    parts.push(runStart === runEnd ? String(runStart) : `${runStart}-${runEnd}`);
+    rangeStr = parts.join(',');
+  } else {
+    rangeStr = sel.join(',');
+  }
+  entry.range = rangeStr;
+  closeThumbnailPicker();
+  render();
+});
+
+$('thumbCancel').addEventListener('click', closeThumbnailPicker);
+$('thumbModal').addEventListener('click', e => {
+  if (e.target.id === 'thumbModal') closeThumbnailPicker();
+});
+
+function closeThumbnailPicker() {
+  picker.cancelRequested = true;
+  $('thumbModal').classList.remove('show');
+  document.body.style.overflow = '';
+  // Free the pdfjs document to release memory
+  if (picker.doc && picker.doc.destroy) picker.doc.destroy();
+  picker.doc = null;
+  picker.fileEntry = null;
+  picker.rendered = false;
+}
+
+// ESC closes modal
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('thumbModal').classList.contains('show')) {
+    closeThumbnailPicker();
+  }
+});
+</script>
+</body>
+</html>
